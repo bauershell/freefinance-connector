@@ -1,0 +1,11 @@
+{
+  "tests_passed": 20,
+  "mcp_stdio_roundtrip": "passed",
+  "plugin_schema_validation": "passed",
+  "mcp_manifest_schema_validation": "passed",
+  "skill_validation": "passed",
+  "live_freefinance_test": "pending demo credentials",
+  "production_access": "not implemented",
+  "credentials_configured": false,
+  "openapi_sha256": "5bf4f1aede352289178900ced7245e71acbc11ca4739a05044d18ced6d4a88ac"
+}
