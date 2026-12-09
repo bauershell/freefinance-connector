@@ -1,0 +1,9 @@
+.venv/
+local/
+__pycache__/
+*.egg-info/
+.env*
+*.sqlite*
+
+# Generated machine-specific MCP launcher configuration
+mcp.json
