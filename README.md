@@ -1,58 +1,53 @@
-# Brainfarm FreeFinance connector
+# FreeFinance-Connector für Brainfarm
 
-Private local MCP plugin for the daily Brainfarm invoice workflow. This first release supports the **FreeFinance demo environment only**. No real tenant is configured and no real invoices have been submitted. The local MCP server is registered in Codex as `brainfarm_freefinance` and the bookkeeping skill is installed; reload Codex to load them.
+Der private Connector läuft auf dem Mac und verbindet Codex über MCP mit FreeFinance. Der Original-Checkout liegt unter `/Users/manuel/Workspace/Brainfarm/freefinance-connector`. Buchungstexte, interne Vermerke und Prüfunterlagen für Brainfarm werden auf Deutsch geführt.
 
-## What is built
+## Produktiver Mandant und Parallelbetrieb
 
-Nine tools cover configuration status, suppliers/accounts/taxes/folders, invoice lookup, local preparation of document/invoice/payment plans, submission with read-back verification, and local operation history. Suppliers and DMS folders must already exist. Production access, automatic supplier creation, bank-statement import and ledger synchronization inside this connector are outside this first release; the existing Gmail/Drive/Sheets tools continue that part of the routine.
+Für einen neuen Zugang im Original-Checkout `./.venv/bin/freefinance-setup --production-read-only` starten. Mandantennummer sowie die OAuth-Zugangsdaten des technischen Benutzers in die dafür vorgesehenen Terminalfelder eingeben. Die Einrichtung prüft die österreichische Produktivumgebung und zeigt Namen und Nummer des Mandanten zur Bestätigung an. Anschließend den lokalen MCP-Server neu verbinden und die Umgebung mit `freefinance_status` kontrollieren.
 
-The server uses the official MCP Python SDK maintenance line (`mcp<2`) and the official FreeFinance V2 `2.0.0-beta10` specification saved with the package. It never calls an OpenAI model API and requires no additional OpenAI API key.
+Für den freigegebenen Parallelbetrieb 2026 dient `./.venv/bin/freefinance-setup --enable-2026-parallel`. Die Einrichtung verwendet die vorhandenen Zugangsdaten und prüft den Mandanten erneut. Produktive Eingangsrechnungen werden bei doppelter Buchhaltung sofort gebucht. Der Connector prüft das Beleg-, Rechnungs- bzw. Zahlungsjahr. Jahresübergreifende Sachverhalte sind einzeln abzustimmen.
 
-## Where credentials are stored
+Für Brainfarm ist 2026 das Reporting von EXAMINA maßgeblich. Geldbewegungen anhand von Konto- und Kartenauszügen feststellen. Teilzahlungen, Gutschriften, Buchungen über Periodengrenzen und sonstige Differenzen im Jahresclearing für die Steuerberatung festhalten. Die Übernahme zum 1. Jänner 2027 setzt die Abstimmung mit EXAMINAs endgültigen Schlussbeständen voraus.
 
-**macOS Keychain**, service `Brainfarm.FreeFinance.demo`, account `technical-user`. The encrypted entry contains the Technical User's OAuth client ID and client secret. They are read directly by the connector and never passed as MCP arguments, returned by tools, saved in source code, or included in the local configuration. Access tokens stay in process memory. There is no plaintext credential fallback. macOS may request Keychain access when the connector first authenticates.
+## Originalbelege im FreeFinance-Doku-Archiv
 
-`local/config.json` contains only the numerical bookkeeping client ID, document-inbox path, SQLite history path, DMS folder ID and demo-write setting. It contains no secret. This differs from the OAuth client ID. Configuration/history use restrictive file permissions; `local/` and `.venv/` are ignored by Git and are not part of the plugin archive. The working directory is outside Google Drive.
+1. Die SHA-256-Prüfsumme des Drive-Originals ermitteln und prüfen, ob dieselbe Datei bereits im Doku-Archiv des Brainfarm-Mandanten liegt. Ein neues Original unverändert direkt ins Archiv hochladen. Einen gemeinsamen Nachweis wie einen Kontoauszug einmal ablegen und für alle zugehörigen Buchungen verwenden.
+2. Den zugehörigen Eingangsbeleg, Ausgangsbeleg oder die eigenständige Journalbuchung anhand der FreeFinance-ID auswählen. Bereits vorhandene Verknüpfungen rücklesen und fehlende ergänzen. Bei nachträglicher Ablage die bestehende Buchung verwenden.
+3. Den Anhang aus der jeweiligen Buchung öffnen und prüfen, ob er lesbar ist und zum Geschäftsvorfall gehört. Bei Konto- und Kartenauszügen die einzelne Bewegung anhand von Datum, Betrag und Referenz abgleichen. Die SHA-256-Prüfsumme der archivierten Datei mit der des Drive-Originals vergleichen.
+4. Drive-Quelle, SHA-256-Prüfsumme, Beleg- oder Journal-ID, Archivdatei-ID, Verknüpfungs-ID und Prüfergebnis in der Archivprüfung festhalten. Bei einem fehlgeschlagenen Upload oder einem fehlenden, falschen oder unlesbaren Anhang die betroffene Zuordnung mit dem konkreten Fehler bis zur erfolgreichen Nachprüfung offen führen.
 
-## Local setup
+Für neue Eingangsrechnungen kann der kombinierte MCP-Aufruf das PDF hochladen und mit der Rechnung verknüpfen. Dazu den Archiv-Stammordner mit `dms_root` lesen, den Zielordner mit `dms_folders` prüfen und dessen ID bei der Einrichtung mit `--enable-2026-parallel --dms-folder ID` hinterlegen. Bei HTTP 403 auf den Stammordner das Archivmodul und die Benutzerrechte prüfen. Größere PDFs als 2.000.000 Byte und andere von FreeFinance unterstützte Originalformate direkt über die Oberfläche des Doku-Archivs hochladen. [FreeFinance-Doku-Archiv](https://www.freefinance.at/funktionen/doku-archiv.html) · [REST-API und Dateizuordnungen](https://freefinance-dev.github.io/)
 
-1. Obtain a FreeFinance **demo** account and create its Technical User under My profile → User & Permission → Connected devices. Do not use production credentials.
-2. Run `./.venv/bin/freefinance-setup` in this directory. Enter the two credentials into its hidden terminal prompts. Enter the numerical demo bookkeeping client ID separately. Leave the DMS folder ID blank if it is not yet known.
-3. Restart/reconnect the MCP server if configuration changed. Read `dms_root` then `dms_folders` through the reference tool to choose an existing destination folder. Run setup again to set it. The initial configuration disables writes.
-4. When ready for a demo integration test, rerun setup with `--enable-demo-writes`. A prepared invoice can book immediately in FreeFinance; preparation itself is entirely local. Changes to configuration require restarting/reconnecting the server.
-5. Copy a test PDF into the configured `local/inbox/`. Read live supplier, account and tax-entry IDs, prepare a plan, inspect its preview, then execute it. Read the invoice and operation history afterwards. Repeating the same plan must reuse its original result.
+## Funktionen und Belegprüfung
 
-The `.venv` and installed command are ready on this machine. On a fresh machine: create a Python 3.11+ virtual environment, then run `python -m pip install -e .`. The included `mcp.json` is generated for this machine; regenerate it with `python scripts/configure_plugin.py` after moving the project or recreating its environment. It contains local paths, never credentials. Register it as a local stdio MCP server in Codex and install the bundled skill; the host configuration must be reloaded before tools become available.
+Die Werkzeuge liefern Konfigurationsstatus, Referenzdaten, Belegsuche und lokale Vorgangshistorie. Sie bereiten Lieferanten, Dokumente, Eingangsrechnungen und bereits erfolgte Zahlungen vor und prüfen ausgeführte Vorgänge durch Rücklesen. Das Paket verwendet das MCP Python SDK (`mcp<2`) und die mitgelieferte FreeFinance-V2-Spezifikation. Der Connector selbst benötigt keinen OpenAI-API-Schlüssel. Für Ausgangsrechnungen, Kontoauszüge und den EA-Abgleich stehen daneben die bisherigen Arbeitsabläufe in Gmail, Drive und Sheets zur Verfügung.
 
-## Payloads and accounting boundaries
+Für eine Eingangsrechnung Lieferant, Rechnungsnummer, Datum, Währung, Beträge, Rechnungspositionen und die nachgewiesene Zuordnung der Konten und Steuerschlüssel prüfen. Bei Fremdwährung den historischen Umrechnungskurs belegen. Der Connector validiert die Daten gegen das mitgelieferte OpenAPI-Schema. Die lokale PDF-Grenze beträgt 2.000.000 Byte. Die DMS-Kopie erhält wegen der Eindeutigkeit des Dateinamens einen aus der Prüfsumme abgeleiteten Zusatz. Der ursprüngliche Name bleibt in der Beschreibung erhalten.
 
-The incoming-invoice tool validates against the bundled OpenAPI schema and requires a supplier ID, original invoice reference/date, currency, total, invoice lines and evidence of the account/tax mapping. Foreign currencies require a positive evidenced historical rate. Missing invoices/tax details remain archive-only or provisional in the existing ledger; the connector will not infer VAT. PDF uploads are capped at 2,000,000 bytes, conservatively within the documented 2 MB limit. Originals keep their filenames in Drive; the FreeFinance copy gets a deterministic file-hash suffix because its DMS requires unique names, with the original filename retained in the description.
+Zahlungsvorgänge erfassen eine bereits nachgewiesene Zahlung. Eine Banküberweisung wird dadurch nicht ausgelöst. Für Abschreibungen offener Posten, verrechnete Guthaben und geteilte Zahlungen ist die konkrete Zuordnung zu prüfen. Die Belegreferenz und die eindeutige Bankbewegung schützen vor doppelter Erfassung.
 
-Payment tools **record a payment already made**. They do not initiate a bank transfer. Write-offs, credits used as payments, split-transaction allocation and other complex adjustments are intentionally not automated. The same bank transaction ID cannot be reused to record another payment with changed data.
+## Zugangsdaten und Vorgangshistorie
 
-Durable SQLite operations reserve an identity before network writes, retain the remote response before verification and detect concurrent submissions. A repeated completed plan makes no duplicate write. Remote import markers also help detect records if local history is lost. If a POST times out without a response, its operation stays uncertain and blocks automatic replay. Inspect the remote invoice/document and the protected local history; do not delete/reset history to bypass the block. A retained response allows GET-only recovery. Exactly-once delivery across arbitrary network failures is not claimed.
+Die OAuth-Daten bleiben im macOS-Schlüsselbund. Für die Produktivumgebung verwendet der Connector den Dienst `Brainfarm.FreeFinance.production` mit der Mandantennummer als Kontokennung. Für die Demo lautet der Dienst `Brainfarm.FreeFinance.demo` und das Konto `technical-user`. Zugriffstoken bleiben im Prozessspeicher. Beim ersten Zugriff kann macOS eine Freigabe anfordern.
 
-## Tests and current limits
+In `local/config.json` stehen technische Einstellungen wie Mandant, Umgebung, Pfade, Archivziel und Schreibmodus. Mandantennummer und OAuth-Client-ID sind getrennte Kennungen. Zugangsdaten, lokale Datenbank und Belege gehören nicht ins Repository. `local/`, `.venv/` und die installationsabhängige `mcp.json` sind von der Versionsverwaltung ausgenommen.
 
-Run `./.venv/bin/python -m unittest discover -s tests -v`. Synthetic tests exercise duplicate prevention, process restart, simultaneous attempts, lost POST responses, GET-only recovery, actual MCP stdio negotiation, path/symlink escape, changed files, upload size, schema/date validation, FX evidence, overpayment rejection and credential issuer validation. The official API's demo issuer is checked before sending Keychain credentials. Redirects are not followed.
+Die SQLite-Historie reserviert vor einem Schreibzugriff den eindeutigen Vorgang. Ein gespeichertes Ergebnis lässt sich erneut prüfen. Geht nach einer Übermittlung die Antwort verloren, zuerst den Mandanten und die lokale Historie prüfen. Den Vorgang nicht durch Löschen der Historie oder erneutes Anlegen der Rechnung erzwingen. Eine vorhandene Antwort ermöglicht eine Wiederaufnahme durch reines Rücklesen.
 
-**Live integration has not been tested**: it requires your demo credentials, actual account/tax IDs and an existing DMS folder. No production records have been created. The daily automation remains the existing Drive/ledger routine until the demo round-trip succeeds and the connector is explicitly connected.
+## Installation, Tests und Demo
 
-## Sources
+Auf einem neuen Mac eine virtuelle Umgebung mit Python ab Version 3.11 anlegen und darin `python -m pip install -e .` ausführen. Nach einem Umzug des Checkouts oder einer neuen virtuellen Umgebung mit `python scripts/configure_plugin.py` die lokale `mcp.json` erzeugen. Den Server in Codex als lokalen stdio-Prozess einrichten. Code- und Konfigurationsänderungen werden nach Neustart bzw. erneutem Verbinden wirksam. Die installierte Arbeitsanweisung unter `~/.codex/skills/brainfarm-bookkeeping/` ist eine separate Kopie. Ein Git-Push aktualisiert weder den lokalen Prozess noch diese Kopie.
 
-- FreeFinance developer setup: https://www.freefinance.com/developer/
-- FreeFinance V2 documentation: https://freefinance-dev.github.io/
-- Official schema: https://freefinance-dev.github.io/openapi.json (retrieved 23 October 2026)
-- MCP Python SDK: https://py.sdk.modelcontextprotocol.io/v1/
-- Codex plugin packaging: https://developers.openai.com/plugins/build/plugins
+Für Tests im Checkout `./.venv/bin/python -m unittest discover -s tests -v` ausführen. Abgedeckt sind unter anderem parallele Schreibversuche, Duplikaterkennung, Wiederanlauf nach Zeitüberschreitung, Serveranbindung über stdio, Pfadprüfung, geänderte Dateien, Größenlimit, Schemaprüfung, Datumsgrenzen, Fremdwährungsnachweise und Zahlungsbeträge. Der Connector kontrolliert vor der Anmeldung den OAuth-Aussteller und folgt keinen Weiterleitungen.
 
-## Development and installation lifecycle
+Für eine separate Demo im Demokonto einen technischen Benutzer einrichten. Im Checkout `./.venv/bin/freefinance-setup` ausführen, anschließend den Server neu verbinden und den Status prüfen. Den vorhandenen DMS-Ordner ermitteln und bei Bedarf den Demomodus mit `--enable-demo-writes` aktivieren. Ein Test-PDF in den konfigurierten Eingang kopieren, Referenzdaten lesen, Vorschlag prüfen und Ergebnis rücklesen. Die lokale produktive Buchhaltung von Brainfarm läuft unabhängig von dieser Demo.
 
-Source now lives in `/Users/manuel/Workspace/Brainfarm/freefinance-connector`. The connector is a local Python process launched by Codex over stdio; it is not hosted in the cloud. GitHub stores/version-controls the source, but pushing a commit does not deploy or run it. The scheduled bookkeeping run is also currently attached to this local Codex chat.
+Der Quellcode wird unter `src/` und `skills/` gepflegt. Ein späterer gehosteter Dienst braucht eigene Terminsteuerung, Berechtigungen, Zugangsdatenverwaltung und eine dauerhafte Vorgangshistorie. Lokale Codex-Verbindungen stehen einem solchen Dienst nicht automatisch zur Verfügung.
 
-- Develop in `src/` and `skills/`, run the tests, and commit reviewed source to your repository.
-- `.venv/`, `local/`, generated `mcp.json`, secrets and processing history must stay outside Git. `mcp.json` is regenerated for the installation path by `scripts/configure_plugin.py`.
-- Python is installed in editable development mode, so source changes are used when the local MCP process restarts. Restart/reconnect the MCP server after code or configuration changes.
-- The globally installed skill is a separate copy in `~/.codex/skills/brainfarm-bookkeeping/`; changing the packaged SKILL.md requires reinstalling that copy. Do not expect GitHub pushes to update installed skills.
-- Validate API behavior in a demo tenant before enabling a separate production implementation. The current release supports demo only.
-- A future hosted worker needs its own scheduler, Google OAuth connections, model API credentials, persistent operation history and secret store. Existing Codex connector sessions are not automatically available to a standalone cloud service.
+## Technische Quellen
+
+- [FreeFinance-Entwicklerzugang](https://www.freefinance.com/developer/)
+- [Offizielle FreeFinance-Spezifikation, mitgelieferter Stand vom 23. Oktober 2026](https://freefinance-dev.github.io/openapi.json)
+- [MCP Python SDK](https://py.sdk.modelcontextprotocol.io/v1/)
+- [Codex-Plugins](https://developers.openai.com/plugins/build/plugins)
