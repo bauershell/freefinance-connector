@@ -139,6 +139,97 @@ class ConnectorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'pending'):other.operation('concurrent','digest',send,lambda r:None)
         finally:release.set();thread.join()
         self.assertEqual(len(calls),1)
+    def test_production_reads_use_the_production_issuer_and_separate_credentials(self):
+        url = 'https://app.freefinance.at/api/2.0'
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            replace(self.cfg, base_url=url)
+        cfg = replace(self.cfg, base_url=url, writes_enabled=False)
+        self.assertNotEqual(cfg.keychain_entry, self.cfg.keychain_entry)
+        calls = []
+        def handler(request):
+            calls.append(str(request.url))
+            if request.url.path.endswith('/issuer'):
+                return httpx.Response(200, json={'url': 'https://accounts.freefinance.at/auth/realms/at'})
+            if request.url.path.endswith('/token'):
+                return httpx.Response(200, json={'access_token': 'example', 'expires_in': 300})
+            return httpx.Response(200, json={'id': '123'})
+        api = Api(cfg, lambda: ('example', 'example'), httpx.MockTransport(handler))
+        for method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                api.request(method, api.path('/cbi/incoming_invoices'))
+        self.assertEqual(calls, [])
+        self.assertEqual(api.request('GET', api.path('')), {'id': '123'})
+        self.assertEqual(calls, [url + '/auth/issuer',
+            'https://accounts.freefinance.at/auth/realms/at/protocol/openid-connect/token', url + '/clients/123'])
+        wrong_realm = httpx.MockTransport(lambda req: httpx.Response(200, json={
+            'url': 'https://accounts.freefinance.at/auth/realms/demo'}))
+        with self.assertRaisesRegex(ApiError, 'issuer'):
+            Api(cfg, lambda: self.fail('unexpected credential read'), wrong_realm).request('GET', api.path(''))
+
+    def test_parallel_mode_guards_dates_before_any_write(self):
+        cfg = replace(self.cfg, base_url='https://app.freefinance.at/api/2.0', parallel_year=2026)
+        service = Service(cfg, self.api)
+        invoice = service.prepare_invoice(str(self.file), dict(PAYLOAD, invoice_date='2027-01-01'), EVIDENCE)
+        document = service.prepare_document(str(self.file), 'PDF', 'Drive')
+        payment = service.prepare_payment('id', {'payment_type':'PAYMENT', 'payment_amount':10,
+            'payment_date':'2025-12-31','payment_account':'bank'}, {'statement_source':'ref','bank_transaction_id':'tx'})
+        for plan in (invoice, document, payment):
+            with self.assertRaisesRegex(ValueError, '2026'):
+                service.execute(plan['plan_id'])
+        self.assertEqual(self.api.posts, [])
+        prepared = service.prepare_invoice(str(self.file), PAYLOAD, EVIDENCE)
+        self.assertTrue(service.execute(prepared['plan_id'])['verified'])
+
+    def test_parallel_supplier_create_and_replay(self):
+        from unittest.mock import Mock
+        api = Mock()
+        api.path.side_effect = lambda path: '/clients/123' + path
+        api.all.return_value = []
+        api.request.side_effect = [{'id':'sup-1'}, {'id':'sup-1','company_name':'Example GmbH'}]
+        cfg = replace(self.cfg, base_url='https://app.freefinance.at/api/2.0', parallel_year=2026)
+        service = Service(cfg, api)
+        plan = service.prepare_supplier('Example GmbH', 'verified source')['plan_id']
+        self.assertEqual(service.execute(plan)['supplier_id'], 'sup-1')
+        self.assertEqual(service.execute(plan)['supplier_id'], 'sup-1')
+        self.assertEqual([x.args[0] for x in api.request.call_args_list], ['POST', 'GET'])
+
+    def test_pagination_without_total_continues_until_empty(self):
+        from unittest.mock import Mock, call
+        api = Api(self.cfg)
+        api.request = Mock(side_effect=[{'content': ['visible']}, {'content': ['hidden']}, {'content': []}])
+        self.assertEqual(api.all('/suppliers'), ['visible', 'hidden'])
+        self.assertEqual(api.request.call_args_list, [
+            call('GET', '/suppliers', params={'limit': 100, 'offset': offset}) for offset in range(3)
+        ])
+        api.http.close()
+
+    def test_failed_supplier_search_can_retry_without_duplicate_submission(self):
+        from unittest.mock import Mock
+        api = Mock()
+        api.path.side_effect = lambda suffix: '/clients/123' + suffix
+        api.all.side_effect = [ApiError('temporarily unavailable'), [{'company_name': 'ACME'}], []]
+        api.request.side_effect = [{'id': 'sup'}, {'id': 'sup', 'company_name': 'Acme'}]
+        service = Service(self.cfg, api)
+        plan = service.prepare_supplier('Acme', 'sample')['plan_id']
+        with self.assertRaises(ApiError):
+            service.execute(plan)
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            service.execute(plan)
+        api.request.assert_not_called()
+        self.assertEqual(service.state.history(), [])
+        self.assertEqual(service.execute(plan)['supplier_id'], 'sup')
+        self.assertEqual([c.args[0] for c in api.request.call_args_list], ['POST', 'GET'])
+
+    def test_setup_respects_config_environment(self):
+        from unittest.mock import patch
+        from freefinance_connector import setup
+        path = self.root / 'custom.json'
+        path.write_text(json.dumps({'base_url': self.cfg.base_url}))
+        with patch.dict('os.environ', {'FREEFINANCE_CONFIG': str(path)}), patch(
+            'sys.argv', ['freefinance-setup', '--enable-2026-parallel']
+        ), self.assertRaisesRegex(SystemExit, 'verify the production tenant'):
+            setup.main()
+
     def test_credential_issuer_allowlist(self):
         called=[]
         def handler(request):return httpx.Response(200,json={'url':'https://attacker.test/auth/realms/demo'})

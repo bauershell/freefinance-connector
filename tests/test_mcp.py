@@ -17,13 +17,14 @@ class McpSmokeTests(unittest.TestCase):
                     async with ClientSession(read,write) as session:
                         await session.initialize()
                         tools=(await session.list_tools()).tools
-                        self.assertEqual(len(tools),9)
+                        self.assertEqual(len(tools),10)
                         self.assertNotIn('client_secret',json.dumps([t.model_dump() for t in tools]))
                         result=await session.call_tool('freefinance_status',{})
                         self.assertFalse(result.isError)
                         output=result.structuredContent or json.loads(result.content[0].text)
                         self.assertFalse(output['configured'])
-                        self.assertFalse(output['production_supported'])
+                        self.assertTrue(output['production_supported'])
+                        self.assertEqual(output['production_access'], 'read-only')
         asyncio.run(check())
 
 if __name__=='__main__':unittest.main()

@@ -1,4 +1,5 @@
 import base64
+from datetime import date
 from decimal import Decimal
 import hashlib
 import json
@@ -49,14 +50,43 @@ class Service:
         plan_id = digest(plan)
         self.state.save_plan(plan_id, plan)
         # Full preview permits review without revealing PDF bytes or credentials.
-        return {'plan_id': plan_id, 'submitted': False, 'demo_writes_enabled': self.config.writes_enabled, 'preview': plan}
+        return {'plan_id': plan_id, 'submitted': False, 'writes_enabled': self.config.writes_enabled, 'demo_writes_enabled': self.config.writes_enabled and not self.config.production, 'preview': plan}
 
-    def prepare_document(self, pdf_path, description, source_ref):
+    def prepare_supplier(self, company_name, source_ref):
+        company_name = company_name.strip()
+        if not company_name or not source_ref.strip():
+            raise ValueError('A legal company name and source reference are required.')
+        payload = {'company_name': company_name}
+        validate('SupplierCreationDtoV2', payload)
+        return self._store({'kind': 'supplier', 'payload': payload, 'source_ref': source_ref})
+
+    def _create_supplier(self, plan):
+        payload = plan['payload']
+        name = payload['company_name'].casefold()
+        path = self.api.path('/mas/suppliers')
+        def check_duplicates():
+            # Include hidden records in duplicate detection.
+            for supplier in self.api.all(path, {'search_text': payload['company_name'], 'hidden': 'true'}):
+                if name in (str(supplier.get(k, '')).strip().casefold() for k in ('company_name', 'display_name')):
+                    raise ValueError('A matching supplier already exists. Review the existing supplier ID.')
+
+        def send():
+            return self.api.request('POST', path, payload)
+
+        def verify(result):
+            found = self.api.request('GET', path + '/' + segment(result['id']))
+            if found.get('id') != result['id'] or found.get('company_name', '').strip().casefold() != name:
+                raise ValueError('Supplier read-back mismatch.')
+        key = 'supplier:' + digest([self.namespace, name])
+        result = self.state.operation(key, digest(payload), send, verify, preflight=check_duplicates)
+        return {'supplier_id': result['id'], 'verified': True}
+
+    def prepare_document(self, pdf_path, description, source_ref, document_date=None):
         path, _, sha = self._file(pdf_path)
         if not description.strip() or not source_ref.strip():
             raise ValueError('Description and original email/Drive source reference are required.')
         return self._store({'kind':'document','pdf_path':str(path),'sha256':sha,
-                            'description':description,'source_ref':source_ref})
+                            'description':description,'source_ref':source_ref, 'document_date':document_date})
 
     def prepare_invoice(self, pdf_path, payload, evidence):
         self._evidence(evidence, ['invoice_source','account_tax_mapping_source'])
@@ -163,10 +193,23 @@ class Service:
 
     def execute(self, plan_id):
         if not self.config.writes_enabled:
-            raise ValueError('Demo writes are disabled. Prepared plans remain local; enable demo writes through setup when ready.')
+            raise ValueError('Writes are disabled; the plan remains local.')
         plan = self.state.plan(plan_id)
         if plan.get('scope') != self.namespace:
             raise ValueError('Plan belongs to another bookkeeping client or environment.')
+        if plan['kind'] == 'supplier':
+            return self._create_supplier(plan)
+        if self.config.production:
+            if plan['kind'] == 'document':
+                effective_date = plan.get('document_date')
+            elif plan['kind'] == 'invoice':
+                effective_date = plan['payload']['invoice_date']
+            elif plan['kind'] == 'payment':
+                effective_date = plan['payload']['payment_date']
+            else:
+                raise ValueError('Unsupported production plan.')
+            if not effective_date or date.fromisoformat(effective_date).year != self.config.parallel_year:
+                raise ValueError('The 2026 parallel run requires a supported 2026 document, invoice or payment date.')
         if plan['kind'] == 'payment':
             payload, invoice_id = plan['payload'],plan['invoice_id']
             def send_payment():

@@ -30,7 +30,7 @@ class State:
             raise ValueError('Unknown plan ID.')
         return json.loads(row[0])
 
-    def operation(self, key, digest, send, verify):
+    def operation(self, key, digest, send, verify, *, preflight=None):
         with self.lock:
             self.db.execute('BEGIN IMMEDIATE')
             row = self.db.execute('SELECT digest,status,result FROM operations WHERE key=?', (key,)).fetchone()
@@ -50,6 +50,13 @@ class State:
             self.db.execute('INSERT INTO operations(key,digest,status) VALUES (?,?,?)', (key,digest,'pending'))
             self.db.commit()
         # No transaction lock over network I/O; a concurrent process sees pending and cannot duplicate.
+        if preflight is not None:
+            try:
+                preflight()  # Read-only checks. No request to create the record has been sent yet.
+            except Exception:
+                with self.lock, self.db:
+                    self.db.execute("DELETE FROM operations WHERE key=? AND status='pending'", (key,))
+                raise
         try:
             result = send()
             # Save the remote response BEFORE read-back so a read failure retains the remote ID.

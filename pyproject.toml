@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "brainfarm-freefinance"
 version = "0.1.0"
-description = "Private, demo-only FreeFinance V2 bookkeeping MCP connector"
+description = "Private FreeFinance V2 bookkeeping connector for the 2026 parallel books"
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.28,<2", "httpx>=0.28,<0.29", "jsonschema>=4.23,<5", "keyring>=25,<26"]
 

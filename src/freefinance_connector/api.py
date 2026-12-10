@@ -1,5 +1,5 @@
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 import httpx
 from .config import credentials
 
@@ -9,9 +9,9 @@ class ApiError(RuntimeError):
 
 
 class Api:
-    def __init__(self, config, credential_reader=credentials, transport=None):
+    def __init__(self, config, credential_reader=None, transport=None):
         self.config = config
-        self.credential_reader = credential_reader
+        self.credential_reader = credential_reader or (lambda: credentials(config))
         self.http = httpx.Client(timeout=30, follow_redirects=False, trust_env=False,
                                  transport=transport)
         self.token = None
@@ -29,9 +29,10 @@ class Api:
     def _authenticate(self):
         info = self._json(self.http.get(self.config.base_url + '/auth/issuer'))
         issuer = info.get('url', '')
-        parsed = urlparse(issuer)
-        if parsed.scheme != 'https' or parsed.netloc != 'accounts.freefinance.at' or parsed.path.rstrip('/') != '/auth/realms/demo' or parsed.query or parsed.fragment:
-            raise ApiError('Refusing credentials: issuer is not the documented FreeFinance demo realm.')
+        realm = 'at' if self.config.production else 'demo'
+        expected = f'https://accounts.freefinance.at/auth/realms/{realm}'
+        if issuer not in (expected, expected + '/'):
+            raise ApiError('Refusing credentials: issuer does not match the configured FreeFinance environment.')
         client_id, secret = self.credential_reader()
         result = self._json(self.http.post(issuer.rstrip('/') + '/protocol/openid-connect/token',
                                          data={'grant_type': 'client_credentials',
@@ -42,6 +43,10 @@ class Api:
     def request(self, method, path, payload=None, params=None):
         if not path.startswith('/') or '..' in path or '://' in path:
             raise ValueError('Invalid API path.')
+        if self.config.production and method != 'GET' and (
+            method != 'POST' or not self.config.writes_enabled or self.config.parallel_year != 2026
+        ):
+            raise ValueError('Production access is read-only.')
         if method != 'GET' and not self.config.writes_enabled:
             raise ValueError('Demo writes are disabled. Enable them through the local setup command.')
         if not self.token or time.monotonic() >= self.expires:
@@ -59,12 +64,17 @@ class Api:
 
     def all(self, path, params=None):
         items = []
-        for page in range(1000):
-            result = self.request('GET', path, params={**(params or {}), 'limit': 100, 'offset': page * 100})
-            content = result.get('content', [])
+        for _ in range(1000):
+            result = self.request('GET', path, params={**(params or {}), 'limit': 100, 'offset': len(items)})
+            content = result.get('content')
             if not isinstance(content, list):
                 raise ApiError('Unexpected paginated response.')
             items.extend(content)
-            if len(content) < 100 or len(items) >= result.get('total_count', float('inf')):
+            total = result.get('total_count')
+            if total is not None and len(items) >= total:
+                return items
+            if not content:
+                if total is not None and len(items) < total:
+                    raise ApiError('Incomplete FreeFinance result set.')
                 return items
         raise ApiError('Pagination limit reached; duplicate check is incomplete. No write should proceed.')

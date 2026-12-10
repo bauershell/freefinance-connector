@@ -2,5 +2,5 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "brainfarm-freefinance",
   "version": "0.1.0",
-  "description": "Private demo-only FreeFinance invoice tools and Brainfarm bookkeeping rules."
+  "description": "Private 2026 parallel-bookkeeping and demo FreeFinance invoice tools and Brainfarm bookkeeping rules."
 }

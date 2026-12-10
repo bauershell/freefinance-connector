@@ -1,4 +1,5 @@
 {
+  "report_commit": "5a677ec",
   "tests_passed": 20,
   "mcp_stdio_roundtrip": "passed",
   "plugin_schema_validation": "passed",

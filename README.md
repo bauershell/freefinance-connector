@@ -48,6 +48,6 @@ Der Quellcode wird unter `src/` und `skills/` gepflegt. Ein späterer gehosteter
 ## Technische Quellen
 
 - [FreeFinance-Entwicklerzugang](https://www.freefinance.com/developer/)
-- [Offizielle FreeFinance-Spezifikation, mitgelieferter Stand vom 23. Oktober 2026](https://freefinance-dev.github.io/openapi.json)
+- [Offizielle FreeFinance-Spezifikation, mitgelieferte Version 2.0.0](https://freefinance-dev.github.io/openapi.json)
 - [MCP Python SDK](https://py.sdk.modelcontextprotocol.io/v1/)
 - [Codex-Plugins](https://developers.openai.com/plugins/build/plugins)

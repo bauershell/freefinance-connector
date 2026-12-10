@@ -7,7 +7,7 @@ from .api import Api
 from .service import Service
 
 mcp = FastMCP('Brainfarm FreeFinance', instructions=(
-    'FreeFinance DEMO only. Prepare validates locally; execute submits the reviewed plan. '
+    'Check the tenant and write mode. Brainfarm uses production for parallel 2026 books; the advisor is authoritative. '
     'Never infer VAT, account IDs or paid status. Read reference data and original invoices. '
     'Creating invoices may book them immediately. Payments here record existing transactions, never transfer money. '
     'Uncertain writes block retries; inspect operation history before any further action.'))
@@ -15,9 +15,11 @@ read = ToolAnnotations(readOnlyHint=True,openWorldHint=True)
 prepare = ToolAnnotations(readOnlyHint=False,destructiveHint=False,idempotentHint=True,openWorldHint=False)
 write = ToolAnnotations(readOnlyHint=False,destructiveHint=True,idempotentHint=True,openWorldHint=True)
 
-@lru_cache
 def service():
-    cfg=Config.load()
+    return configured_service(Config.load())
+
+@lru_cache(maxsize=1)
+def configured_service(cfg):
     return Service(cfg,Api(cfg))
 
 @mcp.tool(annotations=read)
@@ -25,12 +27,12 @@ def freefinance_status() -> dict:
     """Check non-secret local configuration. Does not access Keychain or FreeFinance."""
     try:
         cfg=Config.load()
-        return {'configured':True,'environment':'demo','bookkeeping_client_id':cfg.client_id,
-                'demo_writes_enabled':cfg.writes_enabled,'document_root':str(cfg.document_root),
-                'destination_folder_configured':bool(cfg.folder_id),'production_supported':False}
+        return {'configured':True,'environment':'production' if cfg.production else 'demo','bookkeeping_client_id':cfg.client_id,
+                'writes_enabled':cfg.writes_enabled,'demo_writes_enabled':cfg.writes_enabled and not cfg.production,'document_root':str(cfg.document_root),
+                'destination_folder_configured':bool(cfg.folder_id),'production_supported':True,'production_access':'2026-parallel' if cfg.production and cfg.writes_enabled else 'read-only'}
     except (ValueError,KeyError,OSError):
-        return {'configured':False,'environment':'demo','production_supported':False,
-                'next_step':'Run the local freefinance-setup command; enter credentials only into its hidden prompts.'}
+        return {'configured':False,'environment':'unconfigured','production_supported':True,'production_access':'read-only',
+                'next_step':'Run freefinance-setup --production-read-only for the real tenant. Enter credentials in its hidden prompts.'}
 
 @mcp.tool(annotations=read)
 def freefinance_reference_data(resource: str, parent_id: str | None = None) -> dict:
@@ -48,9 +50,14 @@ def freefinance_read_invoice(invoice_id: str) -> dict:
     return service().read_invoice(invoice_id)
 
 @mcp.tool(annotations=prepare)
-def freefinance_prepare_document(pdf_path: str, description: str, source_ref: str) -> dict:
-    """Prepare an archive-only PDF upload in the allowed inbox; no remote write. PDF <=2 MB. source_ref identifies original email/Drive document. No expense booking."""
-    return service().prepare_document(pdf_path,description,source_ref)
+def freefinance_prepare_supplier(company_name: str, source_ref: str) -> dict:
+    """Prepare a company supplier from its evidenced legal name and source. Execution creates and verifies the master record."""
+    return service().prepare_supplier(company_name, source_ref)
+
+@mcp.tool(annotations=prepare)
+def freefinance_prepare_document(pdf_path: str, description: str, source_ref: str, document_date: str | None = None) -> dict:
+    """Prepare an archive-only PDF upload in the allowed inbox; no remote write. Production archive plans require an evidenced 2026 document_date. PDF <=2 MB. source_ref identifies original email/Drive document. No expense booking."""
+    return service().prepare_document(pdf_path,description,source_ref,document_date)
 
 @mcp.tool(annotations=prepare)
 def freefinance_prepare_invoice(pdf_path: str, payload: dict, evidence: dict) -> dict:
@@ -64,7 +71,7 @@ def freefinance_prepare_payment(invoice_id: str, payload: dict, evidence: dict) 
 
 @mcp.tool(annotations=write)
 def freefinance_execute_plan(plan_id: str) -> dict:
-    """Submit an explicitly prepared plan to the configured DEMO tenant and read it back. Requires demo writes enabled locally. Repeating a completed plan reuses results; an uncertain submission blocks replay. Never use to initiate a bank transfer."""
+    """Submit a reviewed plan to the configured tenant and read it back. Production requires the 2026 parallel mode. Repeating a completed plan reuses results; an uncertain submission blocks replay. Never use to initiate a bank transfer."""
     return service().execute(plan_id)
 
 @mcp.tool(annotations=read)
